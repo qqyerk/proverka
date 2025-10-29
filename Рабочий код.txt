@@ -1,0 +1,221 @@
+from telegram import Update, KeyboardButton, ReplyKeyboardMarkup
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters, ConversationHandler
+import requests
+
+TOKEN = "7764874214:AAGgkSKtTSQoZyTb1l15lFB4BUAx9PEFluc"
+
+# Список Telegram ID админов (узнать свой ID можно через @userinfobot)
+ADMINS = [123456789]  # <--- ВСТАВЬ СВОЙ ID!
+
+DEPARTMENTS = {
+    "Подразделение 1": 1,
+    "Подразделение 2": 2,
+    "Подразделение 3": 3,
+    "Подразделение 4": 4,
+    "Подразделение 5": 5,
+    "Подразделение 6": 6,
+    "Подразделение 7": 7,
+    "Подразделение 8": 8,
+    "Подразделение 9": 9,
+}
+
+TYPES = {
+    "Тип 1": 1,
+    "Тип 2": 2,
+    "Тип 3": 3,
+    "Тип 4": 4,
+    "Тип 5": 5,
+    "Тип 6": 6,
+    "Тип 7": 7,
+    "Тип 8": 8,
+    "Тип 9": 9,
+    "Тип 10": 10,
+    "Тип 11": 11,
+    "Тип 12": 12,
+    "Тип 13": 13,
+}
+
+contacts = [
+    {"name": "Наш телефон", "phone": "(3532) 30-65-50"},
+    # ... (остальные контакты)
+]
+
+DOCUMENTS = {
+    "Инструкция": "https://cit.orensau.ru/index.php?option=com_docman&task=doc_download&gid=71",
+    # ... (остальные документы)
+}
+
+def format_contacts():
+    lines = []
+    for c in contacts:
+        contact_line = f"{c['name']}\nТелефон: {c['phone']}"
+        if c.get("extension"):
+            contact_line += f" доб. {c['extension']}"
+        lines.append(contact_line)
+    return "\n\n".join(lines)
+
+async def notify_admins(context, text):
+    for admin_id in ADMINS:
+        try:
+            await context.bot.send_message(chat_id=admin_id, text=text)
+        except Exception as e:
+            print(f"Не удалось отправить админу {admin_id}: {e}")
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    kb = [
+        [KeyboardButton("Контакты")],
+        [KeyboardButton("Документы")],
+        [KeyboardButton("Подать заявку")],
+    ]
+    await update.message.reply_text(
+        "Привет! Нажми кнопку, чтобы получить контакты, документы или подать заявку.",
+        reply_markup=ReplyKeyboardMarkup(kb, resize_keyboard=True),
+    )
+    context.user_data["history"] = []
+
+async def contacts_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    kb = [[KeyboardButton("Назад")]]
+    await update.message.reply_text(
+        format_contacts(),
+        reply_markup=ReplyKeyboardMarkup(kb, resize_keyboard=True),
+    )
+    context.user_data.setdefault("history", []).append("main_menu")
+
+async def documents_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    doc_buttons = [[KeyboardButton(name)] for name in DOCUMENTS.keys()]
+    doc_buttons.append([KeyboardButton("Назад")])
+    await update.message.reply_text(
+        "Выберите нужный документ:",
+        reply_markup=ReplyKeyboardMarkup(doc_buttons, resize_keyboard=True),
+    )
+    context.user_data.setdefault("history", []).append("main_menu")
+
+async def document_send(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text
+    if text in DOCUMENTS:
+        await update.message.reply_document(document=DOCUMENTS[text], filename=f"{text}.pdf")
+    else:
+        await update.message.reply_text("Документ не найден.")
+
+async def back_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    history = context.user_data.get("history", [])
+    if history:
+        last_menu = history.pop()
+        if last_menu == "main_menu":
+            await start(update, context)
+    else:
+        await start(update, context)
+
+from telegram.ext import ConversationHandler
+
+FIO, DOLZH, DEPT, PHONE, TYPE, TEXT = range(6)
+
+async def submit_request_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Введите ФИО:")
+    return FIO
+
+async def submit_request_fio(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['username'] = update.message.text
+    await update.message.reply_text("Введите должность:")
+    return DOLZH
+
+async def submit_request_dolzh(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['dolji'] = update.message.text
+    kb = [[KeyboardButton(dep)] for dep in DEPARTMENTS.keys()]
+    await update.message.reply_text("Выберите подразделение:", reply_markup=ReplyKeyboardMarkup(kb, resize_keyboard=True))
+    return DEPT
+
+async def submit_request_dept(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    dept = update.message.text
+    if dept not in DEPARTMENTS:
+        await update.message.reply_text("Пожалуйста, выберите подразделение из списка.")
+        return DEPT
+    context.user_data['podrazdel'] = DEPARTMENTS[dept]
+    await update.message.reply_text("Введите телефон:", reply_markup=ReplyKeyboardMarkup([[KeyboardButton("Назад")]], resize_keyboard=True))
+    return PHONE
+
+async def submit_request_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['phone'] = update.message.text
+    kb = [[KeyboardButton(tp)] for tp in TYPES.keys()]
+    await update.message.reply_text("Выберите тип заявки:", reply_markup=ReplyKeyboardMarkup(kb, resize_keyboard=True))
+    return TYPE
+
+async def submit_request_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    t = update.message.text
+    if t not in TYPES:
+        await update.message.reply_text("Пожалуйста, выберите тип из списка.")
+        return TYPE
+    context.user_data['title'] = TYPES[t]
+    await update.message.reply_text("Опишите суть заявки (текстом):", reply_markup=ReplyKeyboardMarkup([[KeyboardButton("Назад")]], resize_keyboard=True))
+    return TEXT
+
+async def submit_request_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['comment'] = update.message.text
+    data = {
+        "task": "WTI",
+        "id": "",
+        "username": context.user_data['username'],
+        "dolji": context.user_data['dolji'],
+        "podrazdel": context.user_data['podrazdel'],
+        "phone": context.user_data['phone'],
+        "groupid": "1",
+        "ip": "127.0.0.1",
+        "title": context.user_data['title'],
+        "comment": context.user_data['comment'],
+        "Submit": "",
+    }
+    # Отправка формы на рабочий сайт
+    try:
+        url = "https://cit.orensau.ru/index.php?option=com_request&Itemid=20&task=WTI"
+        resp = requests.post(url, data=data)
+        if resp.status_code == 200:
+            await update.message.reply_text("Заявка отправлена!\nСпасибо.")
+        else:
+            await update.message.reply_text(f"Ошибка отправки ({resp.status_code})")
+    except Exception as e:
+        await update.message.reply_text(f"Не удалось отправить заявку: {e}")
+
+    # --- Оповещение админов ---
+    admin_text = (
+        f"Поступила новая заявка!\n"
+        f"ФИО: {context.user_data['username']}\n"
+        f"Должность: {context.user_data['dolji']}\n"
+        f"Подразделение (ID): {context.user_data['podrazdel']}\n"
+        f"Телефон: {context.user_data['phone']}\n"
+        f"Тип заявки (ID): {context.user_data['title']}\n"
+        f"Текст заявки: {context.user_data['comment']}"
+    )
+    await notify_admins(context, admin_text)
+
+    await start(update, context)
+    return ConversationHandler.END
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Отмена подачи заявки.")
+    await start(update, context)
+    return ConversationHandler.END
+
+def main():
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(MessageHandler(filters.Text(["Контакты"]), contacts_handler))
+    app.add_handler(MessageHandler(filters.Text(["Документы"]), documents_menu))
+    app.add_handler(MessageHandler(filters.Text(list(DOCUMENTS.keys())), document_send))
+    app.add_handler(MessageHandler(filters.Text(["Назад"]), back_handler))
+    conv_handler = ConversationHandler(
+        entry_points=[MessageHandler(filters.Text(["Подать заявку"]), submit_request_start)],
+        states={
+            FIO: [MessageHandler(filters.TEXT & ~filters.COMMAND, submit_request_fio)],
+            DOLZH: [MessageHandler(filters.TEXT & ~filters.COMMAND, submit_request_dolzh)],
+            DEPT: [MessageHandler(filters.TEXT & ~filters.COMMAND, submit_request_dept)],
+            PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, submit_request_phone)],
+            TYPE: [MessageHandler(filters.TEXT & ~filters.COMMAND, submit_request_type)],
+            TEXT: [MessageHandler(filters.TEXT & ~filters.COMMAND, submit_request_text)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel), MessageHandler(filters.Text(["Назад"]), cancel)],
+    )
+    app.add_handler(conv_handler)
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
